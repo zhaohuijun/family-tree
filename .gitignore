@@ -6,6 +6,9 @@ node_modules/
 *.db-shm
 *.db-wal
 
+# bak
+*.bak
+
 # Uploaded files
 family-tree/server/uploads/
 
