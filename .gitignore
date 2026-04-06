@@ -10,7 +10,7 @@ node_modules/
 *.bak
 
 # Uploaded files
-family-tree/server/uploads/
+uploads/
 
 # Logs
 *.log
