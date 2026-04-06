@@ -761,7 +761,9 @@ app.get('/api/export/excel', adminMiddleware, async (req, res) => {
     const filename = `家谱数据-${dateStr}.xlsx`;
     
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-    res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(filename)}"`);
+    // RFC 5987 编码支持中文文件名，同时提供 ASCII 备选
+    const asciiFilename = `family-tree-${dateStr}.xlsx`;
+    res.setHeader('Content-Disposition', `attachment; filename="${asciiFilename}"; filename*=UTF-8''${encodeURIComponent(filename)}`);
     
     await workbook.xlsx.write(res);
     res.end();
