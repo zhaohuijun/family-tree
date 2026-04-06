@@ -1,0 +1,399 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>家谱管理系统</title>
+  <link rel="stylesheet" href="css/style.css">
+  <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+  <script src="https://d3js.org/d3.v7.min.js"></script>
+  <style>
+    /* 标签页样式 */
+    .relation-tabs {
+      display: flex;
+      gap: 0.5rem;
+      margin-bottom: 1rem;
+    }
+    
+    .relation-tabs button {
+      flex: 1;
+      padding: 0.7rem 1rem;
+      border: 2px solid #e0e0e0;
+      background: white;
+      border-radius: 8px;
+      cursor: pointer;
+      font-size: 0.95rem;
+      font-weight: 500;
+      color: #666;
+      transition: all 0.2s;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.5rem;
+    }
+    
+    .relation-tabs button:hover {
+      border-color: #4a90d9;
+      color: #4a90d9;
+    }
+    
+    .relation-tabs button.active {
+      border-color: #4a90d9;
+      background: #4a90d9;
+      color: white;
+    }
+    
+    .relation-tabs .badge {
+      background: rgba(0, 0, 0, 0.15);
+      color: inherit;
+      padding: 0.1rem 0.5rem;
+      border-radius: 10px;
+      font-size: 0.8rem;
+    }
+    
+    .relation-tabs button.active .badge {
+      background: rgba(255, 255, 255, 0.3);
+    }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <!-- 身份验证弹窗 -->
+    <div v-if="showVerifyModal && !isVerified" class="modal verify-modal-overlay">
+      <div class="modal-content verify-modal">
+        <h2>身份验证</h2>
+        <p class="verify-hint">请输入家庭成员信息以验证身份</p>
+        
+        <form @submit.prevent="verifyFamily">
+          <div class="form-group">
+            <label>姓名</label>
+            <input v-model="verifyForm.name" required placeholder="请输入姓名">
+          </div>
+          <div class="form-group">
+            <label>性别</label>
+            <select v-model="verifyForm.gender" required>
+              <option value="">请选择</option>
+              <option value="male">男</option>
+              <option value="female">女</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>出生日期</label>
+            <input v-model="verifyForm.birth_date" type="date" required>
+          </div>
+          <p v-if="verifyError" class="error-msg">{{ verifyError }}</p>
+          <button type="submit" class="btn-primary btn-full">验证身份</button>
+        </form>
+        
+        <div class="admin-link">
+          <a href="#" @click.prevent="showAdminLogin = true; showVerifyModal = false">管理员登录</a>
+        </div>
+      </div>
+    </div>
+
+    <!-- 管理员登录弹窗 -->
+    <div v-if="showAdminLogin" class="modal" @click.self="showAdminLogin = false; showVerifyModal = true">
+      <div class="modal-content login-modal">
+        <button class="close-btn" @click="showAdminLogin = false; showVerifyModal = true">×</button>
+        <h2>管理员登录</h2>
+        <form @submit.prevent="adminLogin">
+          <div class="form-group">
+            <label>用户名</label>
+            <input v-model="loginForm.username" required placeholder="请输入用户名">
+          </div>
+          <div class="form-group">
+            <label>密码</label>
+            <input v-model="loginForm.password" type="password" required placeholder="请输入密码">
+          </div>
+          <p v-if="loginError" class="error-msg">{{ loginError }}</p>
+          <button type="submit" class="btn-primary btn-full">登录</button>
+        </form>
+        <div class="back-link">
+          <a href="#" @click.prevent="showAdminLogin = false; showVerifyModal = true">返回身份验证</a>
+        </div>
+      </div>
+    </div>
+
+    <!-- 主内容 -->
+    <template v-if="isVerified">
+      <header class="header">
+        <h1>家谱管理系统</h1>
+        <div class="header-right">
+          <div class="nav-tabs">
+            <button :class="{ active: view === 'tree' }" @click="view = 'tree'">树状图</button>
+            <button :class="{ active: view === 'graph' }" @click="view = 'graph'">关系图</button>
+            <button :class="{ active: view === 'list' }" @click="view = 'list'">列表</button>
+            <button v-if="isAdmin" :class="{ active: view === 'manage' }" @click="view = 'manage'">管理</button>
+          </div>
+          <div class="user-area">
+            <span class="username">{{ isAdmin ? '管理员: ' : '' }}{{ currentUser }}</span>
+            <button @click="logout" class="btn-logout">退出</button>
+          </div>
+        </div>
+      </header>
+
+      <!-- 树状图视图 -->
+      <div v-if="view === 'tree'" class="tree-container">
+        <div class="tree-toolbar">
+          <label>选择根节点：</label>
+          <input v-model="rootSearch" type="text" placeholder="搜索..." class="search-input-small">
+          <select v-model="rootPersonId" @change="renderTree()">
+            <option value="">请选择</option>
+            <option v-for="p in filteredRootPersons" :key="p.id" :value="p.id">{{ p.name }}</option>
+          </select>
+          <button @click="zoomIn">放大</button>
+          <button @click="zoomOut">缩小</button>
+          <button @click="resetZoom">重置</button>
+        </div>
+        <div id="tree-svg-container" ref="treeContainer"></div>
+      </div>
+
+      <!-- 关系图视图 -->
+      <div v-if="view === 'graph'" class="graph-container">
+        <div class="tree-toolbar">
+          <span class="legend">
+            <span class="legend-item"><span class="legend-line spouse"></span> 夫妻关系</span>
+            <span class="legend-item"><span class="legend-line parent"></span> 父母 → 子女</span>
+          </span>
+          <span class="hint">可拖拽节点调整位置，点击查看详情</span>
+        </div>
+        <div id="graph-svg-container" ref="graphContainer"></div>
+      </div>
+
+      <!-- 列表视图 -->
+      <div v-if="view === 'list'" class="list-view">
+        <div class="list-toolbar">
+          <input
+            v-model="listSearch"
+            type="text"
+            placeholder="🔍 搜索姓名..."
+            class="search-input"
+          >
+          <select v-model="listSortBy" class="sort-select">
+            <option value="name">按名字排序</option>
+            <option value="age">按年龄排序</option>
+          </select>
+        </div>
+        <div class="list-container">
+          <div class="person-card" v-for="person in filteredPersons" :key="person.id" @click="showPersonDetail(person)">
+            <div class="photo" :style="{ backgroundImage: getAvatarUrl(person) ? `url(${apiBase}${getAvatarUrl(person)})` : 'none' }">
+              <span v-if="!getAvatarUrl(person)">{{ person.name.charAt(0) }}</span>
+            </div>
+            <div class="info">
+              <h3>{{ person.name }}</h3>
+              <p v-if="person.birth_date">{{ formatDate(person.birth_date) }} {{ person.death_date ? ' - ' + formatDate(person.death_date) : '' }}</p>
+            </div>
+          </div>
+          <div v-if="filteredPersons.length === 0" class="empty">没有找到匹配的人员</div>
+        </div>
+      </div>
+
+      <!-- 管理视图 -->
+      <div v-if="view === 'manage' && isAdmin" class="manage-container">
+        <!-- 导出导入工具栏 -->
+        <div class="export-import-section">
+          <h2>数据导出导入</h2>
+          <div class="export-btns">
+            <button @click="exportData('word')" class="btn-export btn-word">📄 导出 Word</button>
+            <button @click="exportData('pdf')" class="btn-export btn-pdf">📑 导出 PDF</button>
+            <button @click="exportData('excel')" class="btn-export btn-excel">📊 导出 Excel</button>
+            <label class="btn-export btn-import">
+              📥 导入 Excel
+              <input type="file" @change="importExcel" accept=".xlsx,.xls" style="display:none">
+            </label>
+          </div>
+          <p class="hint" v-if="importMessage">{{ importMessage }}</p>
+        </div>
+        
+        <div class="form-section">
+          <h2>{{ editingPerson ? '编辑人员' : '添加人员' }}</h2>
+          <form @submit.prevent="savePerson">
+            <div class="form-group">
+              <label>姓名 *</label>
+              <input v-model="form.name" required placeholder="请输入姓名">
+            </div>
+            <div class="form-group">
+              <label>性别 *</label>
+              <select v-model="form.gender" required>
+                <option value="">请选择</option>
+                <option value="male">男</option>
+                <option value="female">女</option>
+              </select>
+            </div>
+            <div class="form-row">
+              <div class="form-group">
+                <label>出生日期</label>
+                <input v-model="form.birth_date" type="date">
+              </div>
+              <div class="form-group">
+                <label>去世日期</label>
+                <input v-model="form.death_date" type="date">
+              </div>
+            </div>
+            <div class="form-group">
+              <label>备注</label>
+              <textarea v-model="form.notes" placeholder="备注信息"></textarea>
+            </div>
+            <div class="form-actions">
+              <button type="submit" class="btn-primary">{{ editingPerson ? '更新' : '添加' }}</button>
+              <button v-if="editingPerson" type="button" @click="cancelEdit" class="btn-secondary">取消</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="form-section">
+          <h2>添加关系</h2>
+          <form @submit.prevent="saveRelationship">
+            <div class="form-group">
+              <label>搜索人员</label>
+              <input v-model="relSearch" type="text" placeholder="输入姓名搜索..." class="search-input-inline">
+            </div>
+            <div class="form-group">
+              <label>排序方式</label>
+              <div class="sort-radios">
+                <label><input type="radio" v-model="relSortBy" value="name"> 按名字</label>
+                <label><input type="radio" v-model="relSortBy" value="age"> 按年龄</label>
+              </div>
+            </div>
+            <div class="form-row">
+              <div class="form-group">
+                <label>人员1</label>
+                <select v-model="relForm.person1_id" required>
+                  <option value="">请选择</option>
+                  <option v-for="p in filteredRelPersons" :key="p.id" :value="p.id">{{ p.name }}<template v-if="p.birth_date"> ({{ p.birth_date }})</template></option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label>关系类型</label>
+                <select v-model="relForm.relationship_type" required>
+                  <option value="">请选择</option>
+                  <option value="spouse">夫妻</option>
+                  <option value="parent_child">父母-子女</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label>人员2</label>
+                <select v-model="relForm.person2_id" required>
+                  <option value="">请选择</option>
+                  <option v-for="p in filteredRelPersons" :key="p.id" :value="p.id">{{ p.name }}<template v-if="p.birth_date"> ({{ p.birth_date }})</template></option>
+                </select>
+              </div>
+            </div>
+            <p class="hint" v-if="relForm.relationship_type === 'parent_child'">注：人员1为父/母，人员2为子女</p>
+            <button type="submit" class="btn-primary">添加关系</button>
+          </form>
+        </div>
+
+        <div class="form-section">
+          <h2>现有关系</h2>
+          
+          <!-- 标签页切换 -->
+          <div class="relation-tabs">
+            <button :class="{ active: relationTab === 'parent_child' }" @click="relationTab = 'parent_child'">
+              👨‍👩‍👧‍👦 父母子女
+              <span class="badge">{{ parentChildRelations.length }}</span>
+            </button>
+            <button :class="{ active: relationTab === 'spouse' }" @click="relationTab = 'spouse'">
+              💑 夫妻
+              <span class="badge">{{ spouseRelations.length }}</span>
+            </button>
+          </div>
+          
+          <div class="relationship-list">
+            <div v-for="rel in currentRelationList" :key="rel.id" class="relationship-item">
+              <span>{{ rel.person1_name }}</span>
+              <span class="rel-type">{{ rel.relationship_type === 'spouse' ? '⟷ 夫妻 ⟷' : '→ 父母-子女 →' }}</span>
+              <span>{{ rel.person2_name }}</span>
+              <button @click="deleteRelationship(rel.id)" class="btn-danger">删除</button>
+            </div>
+            <div v-if="currentRelationList.length === 0" class="empty">暂无{{ relationTab === 'spouse' ? '夫妻' : '父母子女' }}关系</div>
+          </div>
+        </div>
+      </div>
+    </template>
+
+    <!-- 人员详情弹窗 -->
+    <div v-if="selectedPerson && isVerified" class="modal" @click.self="selectedPerson = null">
+      <div class="modal-content person-modal">
+        <button class="close-btn" @click="selectedPerson = null">×</button>
+        <div class="person-detail">
+          <div class="photo-large" :style="{ backgroundImage: getAvatarUrl(selectedPerson) ? `url(${apiBase}${getAvatarUrl(selectedPerson)})` : 'none' }">
+            <span v-if="!getAvatarUrl(selectedPerson)">{{ selectedPerson.name.charAt(0) }}</span>
+          </div>
+          <h2>{{ selectedPerson.name }}</h2>
+          <p><strong>性别：</strong>{{ selectedPerson.gender === 'male' ? '男' : selectedPerson.gender === 'female' ? '女' : '未知' }}</p>
+          <p v-if="selectedPerson.birth_date"><strong>生日：</strong>{{ formatDate(selectedPerson.birth_date) }}</p>
+          <p v-if="selectedPerson.death_date"><strong>去世：</strong>{{ formatDate(selectedPerson.death_date) }}</p>
+          <p v-if="selectedPerson.notes"><strong>备注：</strong>{{ selectedPerson.notes }}</p>
+          
+          <!-- 家庭成员 -->
+          <div class="family-members" v-if="getFamilyMembers(selectedPerson)">
+            <div class="family-section" v-if="getFamilyMembers(selectedPerson).parents.length > 0">
+              <h4>父母</h4>
+              <div class="member-list">
+                <span v-for="p in getFamilyMembers(selectedPerson).parents" :key="p.id" class="member-tag" @click="showPersonDetail(p)">
+                  {{ p.name }}
+                </span>
+              </div>
+            </div>
+            <div class="family-section" v-if="getFamilyMembers(selectedPerson).spouses.length > 0">
+              <h4>配偶</h4>
+              <div class="member-list">
+                <span v-for="p in getFamilyMembers(selectedPerson).spouses" :key="p.id" class="member-tag" @click="showPersonDetail(p)">
+                  {{ p.name }}
+                </span>
+              </div>
+            </div>
+            <div class="family-section" v-if="getFamilyMembers(selectedPerson).children.length > 0">
+              <h4>子女</h4>
+              <div class="member-list">
+                <span v-for="p in getFamilyMembers(selectedPerson).children" :key="p.id" class="member-tag" @click="showPersonDetail(p)">
+                  {{ p.name }}
+                </span>
+              </div>
+            </div>
+            <div class="family-section" v-if="getFamilyMembers(selectedPerson).siblings.length > 0">
+              <h4>亲兄弟姐妹</h4>
+              <div class="member-list">
+                <span v-for="p in getFamilyMembers(selectedPerson).siblings" :key="p.id" class="member-tag" @click="showPersonDetail(p)">
+                  {{ p.name }}
+                </span>
+              </div>
+            </div>
+          </div>
+          
+          <!-- 照片展示 -->
+          <div class="photos-section" v-if="selectedPerson.photos && selectedPerson.photos.length > 0">
+            <h3>照片</h3>
+            <div class="photos-grid">
+              <div v-for="photo in selectedPerson.photos" :key="photo.id" class="photo-item" :class="{ 'is-avatar': photo.is_avatar }">
+                <img :src="apiBase + photo.photo_url">
+                <div class="photo-actions" v-if="canUploadTo(selectedPerson.id)">
+                  <button v-if="!photo.is_avatar" @click="setAsAvatar(photo.id)" class="btn-small">设为头像</button>
+                  <button @click="deletePhoto(photo.id)" class="btn-small btn-danger">删除</button>
+                </div>
+                <span v-if="photo.is_avatar" class="avatar-badge">头像</span>
+              </div>
+            </div>
+          </div>
+          
+          <!-- 上传照片 -->
+          <div class="upload-section" v-if="canUploadTo(selectedPerson.id)">
+            <label class="upload-btn">
+              上传照片
+              <input type="file" @change="e => handlePhotoUpload(e, selectedPerson.id)" accept="image/*" style="display:none">
+            </label>
+          </div>
+          
+          <div class="detail-actions" v-if="canEdit(selectedPerson)">
+            <button @click="editPerson(selectedPerson)" class="btn-primary">编辑</button>
+            <button @click="deletePerson(selectedPerson.id)" class="btn-danger">删除</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="js/app.js?v=20260322"></script>
+</body>
+</html>
